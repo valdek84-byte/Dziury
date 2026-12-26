@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ostatni Kwadrat — Dotyk i Dziury (WebRTC P2P)</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0c1018;
+      --panel: #151c2b;
+      --panel-2: #1d273b;
+      --text: #eef3ff;
+      --muted: #93a4c4;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+      --border: rgba(255,255,255,0.1);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand { font-weight: 700; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+    .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.ok { color: #86efac; border-color: rgba(34,197,94,0.4); }
+    .badge.warn { color: #fde68a; border-color: rgba(245,158,11,0.4); }
+    .badge.err { color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .col { display: flex; flex-direction: column; gap: 8px; }
+    label { font-size: 12px; color: var(--muted); }
+    input, select, button {
+      font: inherit;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      color: var(--text);
+      background: var(--panel-2);
+    }
+    input, select { flex: 1; min-width: 120px; }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.06s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #0284c7; border-color: #38bdf8; }
+    button.ok { background: #15803d; border-color: #4ade80; }
+    button.warn { background: #b45309; border-color: #fbbf24; }
+    button.mode-btn.active {
+      outline: 2px solid #ffffff;
+      background: #283754;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .players-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+    .hud {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+    .hud-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 4px;
+    }
+    .hud-box .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .hud-box .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+
+    .board-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #080b11;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px;
+    }
+    .board {
+      display: grid;
+      gap: 2px;
+      width: min(92vw, 520px);
+      aspect-ratio: 1 / 1;
+    }
+    .cell {
+      border-radius: 4px;
+      background: #1b2538;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      user-select: none;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .cell.pawn-target {
+      box-shadow: inset 0 0 0 2px #38bdf8;
+      background: rgba(56, 189, 248, 0.25);
+    }
+    .cell.my-hole {
+      box-shadow: inset 0 0 0 2px #f59e0b;
+      background: rgba(245, 158, 11, 0.25);
+    }
+    .cell.my-hole::before {
+      content: "●";
+      position: absolute;
+      top: 1px;
+      right: 2px;
+      font-size: clamp(5px, 1.1vw, 8px);
+      color: #fbbf24;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .cell.revealed-hole {
+      background: rgba(239, 68, 68, 0.22);
+      box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.45);
+    }
+    .cell.revealed-hole::after {
+      content: "✕";
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(9px, 2vw, 15px);
+      font-weight: 900;
+      color: rgba(255,255,255,0.75);
+      pointer-events: none;
+    }
+    .dots-grid {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.5px;
+      align-items: center;
+      justify-content: center;
+      align-content: center;
+      width: 100%;
+      height: 100%;
+      padding: 2px;
+      pointer-events: none;
+    }
+    .pawn-dot {
+      width: clamp(6px, 1.8vw, 11px);
+      height: clamp(6px, 1.8vw, 11px);
+      border-radius: 50%;
+      border: 1px solid rgba(8, 11, 17, 0.75);
+      position: relative;
+      flex-shrink: 0;
+    }
+    .pawn-dot.me {
+      box-shadow: 0 0 0 1.5px #ffffff;
+      z-index: 2;
+    }
+    .pawn-dot.hit-player {
+      animation: hitDot 0.38s infinite alternate;
+      z-index: 3;
+    }
+    .pawn-dot.away::after {
+      content: "!";
+      position: absolute;
+      top: -5px;
+      right: -4px;
+      font-size: 8px;
+      font-weight: 900;
+      color: #fde047;
+      text-shadow: 0 0 2px #000;
+    }
+    @keyframes hitDot {
+      from { transform: scale(0.85); box-shadow: 0 0 0 2px #ffffff; }
+      to { transform: scale(1.25); box-shadow: 0 0 8px 2px #fef08a; }
+    }
+
+    .mode-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .info-line {
+      font-size: 12px;
+      color: #7dd3fc;
+      text-align: center;
+    }
+    .info-line.alert { color: #fca5a5; font-weight: 700; }
+
+    .log {
+      font-size: 12px;
+      color: var(--muted);
+      max-height: 125px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .hidden { display: none !important; }
+    .banner {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Ostatni Kwadrat</span>
+      <span id="roomBadge" class="badge">Brak pokoju</span>
+    </div>
+    <div class="row" style="gap:6px">
+      <span id="netBadge" class="badge">Offline</span>
+      <span id="roleBadge" class="badge">Gość</span>
+    </div>
+  </header>
+
+  <main>
+    <div id="reconnectBanner" class="banner hidden"></div>
+
+    <!-- LOBBY -->
+    <section id="lobbyCard" class="card col">
+      <div class="row">
+        <div class="col" style="flex:1; min-width:150px">
+          <label for="nickInput">Twój nick</label>
+          <input id="nickInput" maxlength="14" placeholder="np. Kuba" />
+        </div>
+        <div class="col" style="flex:1; min-width:130px">
+          <label for="codeInput">Kod pokoju (2–6 graczy)</label>
+          <input id="codeInput" maxlength="8" placeholder="np. KWAD4A" style="text-transform:uppercase" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col" style="min-width:135px">
+          <label for="gridSelect">Rozmiar planszy</label>
+          <select id="gridSelect">
+            <option value="8">8 × 8</option>
+            <option value="10" selected>10 × 10</option>
+            <option value="12">12 × 12</option>
+            <option value="14">14 × 14</option>
+            <option value="16">16 × 16</option>
+          </select>
+        </div>
+        <button id="createBtn" class="primary" style="align-self:flex-end">Utwórz pokój (Host)</button>
+        <button id="joinBtn" class="ok" style="align-self:flex-end">Dołącz po kodzie</button>
+      </div>
+
+      <div id="lobbyStatus" class="col hidden" style="margin-top:6px">
+        <div class="row" style="justify-content:space-between">
+          <div><strong>Gracze w pokoju:</strong> <span id="playerCount">0</span>/6</div>
+          <button id="copyCodeBtn" type="button">Kopiuj kod</button>
+        </div>
+        <div id="lobbyPlayers" class="players-list"></div>
+        <div class="row" style="margin-top:8px">
+          <button id="startBtn" class="ok hidden" style="flex:1">Start gry</button>
+          <button id="leaveBtn" type="button">Wyjdź z pokoju</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- GRA -->
+    <section id="gameSection" class="col hidden">
+      <div class="hud">
+        <div class="hud-box"><div class="k">Runda</div><div id="hudRound" class="v">1</div></div>
+        <div class="hud-box"><div class="k">Faza</div><div id="hudPhase" class="v">Ruch</div></div>
+        <div class="hud-box"><div class="k">Pula dziur</div><div id="hudQuota" class="v">0</div></div>
+        <div class="hud-box"><div class="k">Do postawienia</div><div id="hudLeft" class="v">0</div></div>
+        <div class="hud-box"><div class="k">Gotowi</div><div id="hudReady" class="v">0/0</div></div>
+      </div>
+
+      <div class="board-wrap">
+        <div id="board" class="board"></div>
+      </div>
+
+      <div class="card col">
+        <div id="infoLine" class="info-line">Dotknij dowolne pole, aby ustawić pionek, a potem przełącz na Dziury.</div>
+        <div class="mode-bar">
+          <button id="modePawnBtn" class="primary mode-btn active" type="button">♟ Ustaw pionek</button>
+          <button id="modeHoleBtn" class="warn mode-btn" type="button">🕳 Dziury (zostało: <span id="holesCounter">0</span>)</button>
+        </div>
+        <div class="row">
+          <button id="clearDraftBtn" type="button" style="flex:1">Wyczyść wybór</button>
+          <button id="confirmBtn" class="ok" type="button" style="flex:2">Zatwierdź</button>
+          <button id="restartBtn" class="primary hidden" type="button" style="flex:1">Nowa gra (Host)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="gamePlayers" class="players-list" style="margin-top:0; margin-bottom:8px"></div>
+        <div id="log" class="log"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const MAX_PLAYERS = 6;
+    const PAWN_REVEAL_MS = 2500;
+    const HOLE_REVEAL_SEC = 5;
+    const COLORS = ['#38bdf8', '#f43f5e', '#22c55e', '#f59e0b', '#a855f7', '#ec4899'];
+    const PEER_PREFIX = 'ostatni-kwadrat-touch-v2-';
+
+    const els = {
+      roomBadge: document.getElementById('roomBadge'),
+      netBadge: document.getElementById('netBadge'),
+      roleBadge: document.getElementById('roleBadge'),
+      reconnectBanner: document.getElementById('reconnectBanner'),
+      nickInput: document.getElementById('nickInput'),
+      codeInput: document.getElementById('codeInput'),
+      gridSelect: document.getElementById('gridSelect'),
+      createBtn: document.getElementById('createBtn'),
+      joinBtn: document.getElementById('joinBtn'),
+      lobbyStatus: document.getElementById('lobbyStatus'),
+      playerCount: document.getElementById('playerCount'),
+      lobbyPlayers: document.getElementById('lobbyPlayers'),
+      copyCodeBtn: document.getElementById('copyCodeBtn'),
+      startBtn: document.getElementById('startBtn'),
+      leaveBtn: document.getElementById('leaveBtn'),
+      gameSection: document.getElementById('gameSection'),
+      hudRound: document.getElementById('hudRound'),
+      hudPhase: document.getElementById('hudPhase'),
+      hudQuota: document.getElementById('hudQuota'),
+      hudLeft: document.getElementById('hudLeft'),
+      hudReady: document.getElementById('hudReady'),
+      board: document.getElementById('board'),
+      infoLine: document.getElementById('infoLine'),
+      modePawnBtn: document.getElementById('modePawnBtn'),
+      modeHoleBtn: document.getElementById('modeHoleBtn'),
+      holesCounter: document.getElementById('holesCounter'),
+      clearDraftBtn: document.getElementById('clearDraftBtn'),
+      confirmBtn: document.getElementById('confirmBtn'),
+      restartBtn: document.getElementById('restartBtn'),
+      gamePlayers: document.getElementById('gamePlayers'),
+      log: document.getElementById('log'),
+    };
+
+    function getOrCreatePlayerId() {
+      const key = 'ok_player_id';
+      let id = localStorage.getItem(key) || sessionStorage.getItem(key);
+      if (!id) id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      localStorage.setItem(key, id);
+      sessionStorage.setItem(key, id);
+      return id;
+    }
+    function saveSession(roomCode, isHost, nick) {
+      localStorage.setItem('ok_session', JSON.stringify({ roomCode, isHost, nick, ts: Date.now() }));
+    }
+    function clearSession() { localStorage.removeItem('ok_session'); }
+    function loadSession() {
+      try {
+        const raw = localStorage.getItem('ok_session');
+        if (!raw) return null;
+        const s = JSON.parse(raw);
+        if (Date.now() - s.ts > 1000 * 60 * 60 * 6) return null;
+        return s;
+      } catch { return null; }
+    }
+
+    const myId = getOrCreatePlayerId();
+    els.nickInput.value = localStorage.getItem('ok_nick') || ('Gracz_' + myId.slice(-3));
+
+    let peer = null;
+    let isHost = false;
+    let roomCode = '';
+    let hostConn = null;
+    let clientConns = new Map();
+    let reconnectTimer = null;
+    let heartbeatTimer = null;
+    let revealTimeout = null;
+    let revealInterval = null;
+    let intentionalLeave = false;
+
+    let hostSubmissions = new Map(); // pid -> { target: {x,y}, holes: number[] }
+
+    let touchMode = 'pawn'; // 'pawn' | 'holes'
+    let draftTarget = null; // {x,y}
+    let draftHoles = [];  // array of tile indices
+
+    let state = {
+      phase: 'lobby', // lobby | planning | reveal_pawns | reveal_holes | finished
+      revealLeft: 0,
+      gridSize: 10,
+      round: 1,
+      winnerId: null,
+      revealedHoles: {}, // tileIdx -> ownerPlayerId
+      hitDetails: [],    // [{ victimId, ownerIds }]
+      players: {},
+      logs: []
+    };
+
+    function calcBaseQuota(gridSize, playerCount) {
+      const area = gridSize * gridSize;
+      const denom = Math.max(2, playerCount);
+      return Math.max(2, Math.min(8, Math.round(area / (denom * 14))));
+    }
+
+    function setNetBadge(text, cls = '') {
+      els.netBadge.textContent = text;
+      els.netBadge.className = 'badge ' + cls;
+    }
+    function showBanner(msg) {
+      els.reconnectBanner.textContent = msg;
+      els.reconnectBanner.classList.remove('hidden');
+    }
+    function hideBanner() { els.reconnectBanner.classList.add('hidden'); }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function normalizeCode(v) {
+      return (v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    }
+    function pushLog(msg) {
+      const line = `[R${state.round}] ${msg}`;
+      state.logs = [line, ...state.logs].slice(0, 40);
+      renderLog();
+    }
+    function renderLog() {
+      els.log.innerHTML = state.logs.map(l => `<div>${escapeHtml(l)}</div>`).join('');
+    }
+    function idxOf(x, y) { return y * state.gridSize + x; }
+
+    function createPeer(peerId) {
+      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+      const cfg = {
+        debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+          ]
+        }
+      };
+      peer = peerId ? new Peer(peerId, cfg) : new Peer(cfg);
+      peer.on('disconnected', () => {
+        setNetBadge('Rozłączono', 'warn');
+        if (!intentionalLeave && peer && !peer.destroyed) { try { peer.reconnect(); } catch {} }
+      });
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id' && isHost) {
+          showBanner('Ten kod pokoju jest już zajęty.');
+          setNetBadge('Kod zajęty', 'err');
+        } else if (!intentionalLeave) {
+          setNetBadge('Błąd P2P', 'err');
+          scheduleClientReconnect();
+        }
+      });
+    }
+
+    // ================= HOST =================
+    function hostRoom(code, gridSize, nick) {
+      intentionalLeave = false;
+      isHost = true;
+      roomCode = code;
+      saveSession(roomCode, true, nick);
+      hostSubmissions.clear();
+
+      state = {
+        phase: 'lobby',
+        revealLeft: 0,
+        gridSize,
+        round: 1,
+        winnerId: null,
+        revealedHoles: {},
+        hitDetails: [],
+        players: {
+          [myId]: {
+            id: myId, nick, color: COLORS[0],
+            x: Math.floor(gridSize / 2), y: Math.floor(gridSize / 2),
+            quota: 3, alive: true, ready: false, away: false, connected: true,
+            lastSeen: Date.now()
+          }
+        },
+        logs: []
+      };
+      pushLog(`Utworzono pokój ${code} (${gridSize}×${gridSize}).`);
+
+      createPeer(PEER_PREFIX + code);
+      peer.on('open', () => { setNetBadge('Host P2P aktywny', 'ok'); hideBanner(); renderAll(); });
+      peer.on('connection', (conn) => {
+        conn.on('open', () => conn.on('data', (msg) => handleHostMessage(conn, msg)));
+        conn.on('close', () => markDisconnectedByConn(conn));
+        conn.on('error', () => markDisconnectedByConn(conn));
+      });
+      renderAll();
+    }
+
+    function markDisconnectedByConn(conn) {
+      for (const [pid, c] of clientConns.entries()) {
+        if (c === conn) {
+          clientConns.delete(pid);
+          if (state.players[pid]) {
+            state.players[pid].connected = false;
+            pushLog(`${state.players[pid].nick} utracił połączenie (slot zachowany).`);
+            broadcastState();
+          }
+        }
+      }
+    }
+
+    function handleHostMessage(conn, msg) {
+      if (!msg || !msg.type || !msg.playerId) return;
+      const pid = msg.playerId;
+
+      if (msg.type === 'JOIN' || msg.type === 'REJOIN') {
+        const existing = state.players[pid];
+        if (!existing && Object.keys(state.players).length >= MAX_PLAYERS) {
+          conn.send({ type: 'ERR', reason: 'Pokój jest pełny (max 6 graczy).' });
+          return;
+        }
+        clientConns.set(pid, conn);
+
+        if (existing) {
+          existing.nick = (msg.nick || existing.nick).slice(0, 14);
+          existing.connected = true;
+          existing.away = false;
+          existing.lastSeen = Date.now();
+          pushLog(`${existing.nick} wrócił do gry.`);
+        } else {
+          const usedColors = Object.values(state.players).map(p => p.color);
+          const color = COLORS.find(c => !usedColors.includes(c)) || COLORS[Object.keys(state.players).length % COLORS.length];
+          const pos = findSafeSpawn();
+          state.players[pid] = {
+            id: pid,
+            nick: (msg.nick || 'Gracz').slice(0, 14),
+            color, x: pos.x, y: pos.y,
+            quota: calcBaseQuota(state.gridSize, Object.keys(state.players).length + 1),
+            alive: true, ready: false, away: false, connected: true,
+            lastSeen: Date.now()
+          };
+          pushLog(`${state.players[pid].nick} dołączył do pokoju.`);
+        }
+        broadcastState();
+        return;
+      }
+
+      const p = state.players[pid];
+      if (!p) return;
+      p.lastSeen = Date.now();
+      p.connected = true;
+
+      if (msg.type === 'AWAY') {
+        p.away = !!msg.away;
+        broadcastState();
+      } else if (msg.type === 'PING') {
+        conn.send({ type: 'PONG' });
+      } else if (msg.type === 'SUBMIT_TURN' && state.phase === 'planning' && p.alive && !p.ready) {
+        acceptSubmission(pid, msg.target, msg.holes);
+      }
+    }
+
+    function findSafeSpawn() {
+      const n = state.gridSize;
+      const x = Math.floor(Math.random() * n);
+      const y = Math.floor(Math.random() * n);
+      return { x, y };
+    }
+
+    function clearRevealTimers() {
+      clearTimeout(revealTimeout);
+      clearInterval(revealInterval);
+      revealTimeout = null;
+      revealInterval = null;
+    }
+
+    function startGame() {
+      if (!isHost) return;
+      clearRevealTimers();
+      const n = parseInt(els.gridSelect.value, 10) || state.gridSize;
+      const players = Object.values(state.players);
+      const baseQuota = calcBaseQuota(n, players.length);
+
+      state.gridSize = n;
+      state.round = 1;
+      state.phase = 'planning';
+      state.revealLeft = 0;
+      state.winnerId = null;
+      state.revealedHoles = {};
+      state.hitDetails = [];
+      hostSubmissions.clear();
+
+      const spots = [
+        [1, 1], [n - 2, n - 2], [n - 2, 1], [1, n - 2],
+        [Math.floor(n / 2), 1], [Math.floor(n / 2), n - 2]
+      ];
+      players.forEach((p, idx) => {
+        const [sx, sy] = spots[idx % spots.length];
+        p.x = sx; p.y = sy;
+        p.quota = baseQuota;
+        p.alive = true;
+        p.ready = false;
+      });
+
+      resetLocalDraftForMe();
+      pushLog(`Start! Pula dziur na start: ${baseQuota} na gracza. Ustaw pionek na dowolnym polu i zaznacz dziury.`);
+      broadcastState();
+    }
+
+    function acceptSubmission(pid, target, holes) {
+      const p = state.players[pid];
+      if (!p || !p.alive) return;
+      const n = state.gridSize;
+      const total = n * n;
+
+      let tx = p.x, ty = p.y;
+      if (target && Number.isInteger(target.x) && Number.isInteger(target.y)) {
+        if (target.x >= 0 && target.y >= 0 && target.x < n && target.y < n) {
+          tx = target.x;
+          ty = target.y;
+        }
+      }
+
+      const cleanHoles = Array.from(new Set(
+        (Array.isArray(holes) ? holes : []).filter(i => Number.isInteger(i) && i >= 0 && i < total)
+      )).slice(0, Math.max(0, p.quota));
+
+      hostSubmissions.set(pid, { target: { x: tx, y: ty }, holes: cleanHoles });
+      p.ready = true;
+      pushLog(`${p.nick} zatwierdził pionek i ${cleanHoles.length} dziur.`);
+
+      const alive = Object.values(state.players).filter(pl => pl.alive);
+      if (alive.length > 0 && alive.every(pl => pl.ready)) {
+        beginRevealPawns();
+      } else {
+        broadcastState();
+      }
+    }
+
+    function beginRevealPawns() {
+      const alive = Object.values(state.players).filter(p => p.alive);
+
+      // Każdy pionek trafia na wybrane pole (wiele pionków może stać na tym samym polu)
+      for (const p of alive) {
+        const sub = hostSubmissions.get(p.id) || { target: { x: p.x, y: p.y }, holes: [] };
+        p.x = sub.target.x;
+        p.y = sub.target.y;
+      }
+
+      state.phase = 'reveal_pawns';
+      state.revealedHoles = {};
+      state.hitDetails = [];
+      pushLog('Odsłonięcie pionków wszystkich graczy...');
+      broadcastState();
+
+      clearRevealTimers();
+      revealTimeout = setTimeout(() => {
+        if (!isHost || state.phase !== 'reveal_pawns') return;
+        beginRevealHoles();
+      }, PAWN_REVEAL_MS);
+    }
+
+    function beginRevealHoles() {
+      const alive = Object.values(state.players).filter(p => p.alive);
+      const holeOwners = new Map();
+      const revealedHoles = {};
+
+      for (const p of alive) {
+        const sub = hostSubmissions.get(p.id) || { target: { x: p.x, y: p.y }, holes: [] };
+        for (const idx of sub.holes) {
+          if (!holeOwners.has(idx)) holeOwners.set(idx, new Set());
+          holeOwners.get(idx).add(p.id);
+          if (!(idx in revealedHoles)) revealedHoles[idx] = p.id;
+        }
+      }
+
+      const hitDetails = [];
+      for (const p of alive) {
+        const idx = idxOf(p.x, p.y);
+        const ownersSet = holeOwners.get(idx);
+        if (ownersSet && ownersSet.size > 0) {
+          const owners = Array.from(ownersSet);
+          hitDetails.push({ victimId: p.id, ownerIds: owners });
+
+          for (const oid of owners) {
+            const owner = state.players[oid];
+            if (owner && owner.id !== p.id) {
+              owner.quota += 1;
+              pushLog(`➕ ${owner.nick} dostaje +1 dziurę (wpadł w nią ${p.nick}).`);
+            }
+          }
+
+          p.quota -= 1;
+          if (p.quota <= 0) {
+            p.quota = 0;
+            p.alive = false;
+            pushLog(`☠ ${p.nick} wpadł w dziurę, nie ma już żadnej dziury i odpada!`);
+          } else {
+            pushLog(`🕳 ${p.nick} wpadł w dziurę (-1 dziura, zostało: ${p.quota}).`);
+          }
+        }
+      }
+
+      state.phase = 'reveal_holes';
+      state.revealLeft = HOLE_REVEAL_SEC;
+      state.revealedHoles = revealedHoles;
+      state.hitDetails = hitDetails;
+      hostSubmissions.clear();
+      broadcastState();
+
+      clearRevealTimers();
+      revealInterval = setInterval(() => {
+        if (!isHost || state.phase !== 'reveal_holes') {
+          clearRevealTimers();
+          return;
+        }
+        state.revealLeft -= 1;
+        if (state.revealLeft > 0) {
+          broadcastState();
+          return;
+        }
+        clearRevealTimers();
+        startNextRound();
+      }, 1000);
+    }
+
+    function startNextRound() {
+      const stillAlive = Object.values(state.players).filter(p => p.alive);
+      const totalPlayers = Object.keys(state.players).length;
+
+      if ((totalPlayers >= 2 && stillAlive.length <= 1) || (totalPlayers === 1 && stillAlive.length === 0)) {
+        state.phase = 'finished';
+        state.winnerId = stillAlive[0] ? stillAlive[0].id : null;
+        pushLog(stillAlive[0] ? `👑 Wygrywa ${stillAlive[0].nick}!` : 'Wszyscy odpadli — remis!');
+        broadcastState();
+        return;
+      }
+
+      for (const p of stillAlive) {
+        p.ready = false;
+      }
+      state.round += 1;
+      state.phase = 'planning';
+      state.revealLeft = 0;
+      state.revealedHoles = {};
+      state.hitDetails = [];
+      resetLocalDraftForMe();
+      pushLog(`Nowa runda #${state.round}! Ustaw pionek i dziury.`);
+      broadcastState();
+    }
+
+    function broadcastState() {
+      const payload = { type: 'STATE', state };
+      for (const [pid, conn] of clientConns.entries()) {
+        if (conn && conn.open) {
+          try { conn.send(payload); } catch {}
+        } else {
+          clientConns.delete(pid);
+        }
+      }
+      renderAll();
+    }
+
+    // ================= KLIENT =================
+    function joinRoom(code, nick, isRejoin = false) {
+      intentionalLeave = false;
+      isHost = false;
+      roomCode = code;
+      saveSession(roomCode, false, nick);
+
+      createPeer(null);
+      setNetBadge(isRejoin ? 'Wznawiam...' : 'Łączenie...', 'warn');
+      peer.on('open', () => connectToHost(code, nick, isRejoin));
+      startClientHeartbeat();
+      renderAll();
+    }
+
+    function connectToHost(code, nick, isRejoin) {
+      if (!peer || peer.destroyed) return;
+      const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+      hostConn = conn;
+
+      conn.on('open', () => {
+        setNetBadge('Połączono P2P', 'ok');
+        hideBanner();
+        conn.send({ type: isRejoin ? 'REJOIN' : 'JOIN', playerId: myId, nick });
+      });
+      conn.on('data', (msg) => {
+        if (!msg) return;
+        if (msg.type === 'STATE') {
+          const prevRound = state.round;
+          const prevPhase = state.phase;
+          state = msg.state;
+          if (state.phase === 'planning' && (state.round !== prevRound || prevPhase !== 'planning')) {
+            resetLocalDraftForMe();
+          }
+          renderAll();
+        } else if (msg.type === 'ERR') {
+          showBanner(msg.reason);
+          setNetBadge('Błąd', 'err');
+        }
+      });
+      conn.on('close', () => {
+        setNetBadge('Zerwano — ponawiam', 'warn');
+        scheduleClientReconnect();
+      });
+      conn.on('error', () => {
+        setNetBadge('Błąd połączenia', 'err');
+        scheduleClientReconnect();
+      });
+    }
+
+    function scheduleClientReconnect() {
+      if (isHost || intentionalLeave || !roomCode || reconnectTimer) return;
+      showBanner('Utracono połączenie. Automatyczny powrót do pokoju...');
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        joinRoom(roomCode, els.nickInput.value.trim() || 'Gracz', true);
+      }, 2200);
+    }
+
+    function startClientHeartbeat() {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (!isHost && hostConn && hostConn.open) {
+          try { hostConn.send({ type: 'PING', playerId: myId }); } catch {}
+        }
+      }, 4000);
+    }
+
+    function leaveRoom() {
+      intentionalLeave = true;
+      clearRevealTimers();
+      clearInterval(heartbeatTimer);
+      clearTimeout(reconnectTimer);
+      clearSession();
+      if (hostConn) try { hostConn.close(); } catch {}
+      for (const c of clientConns.values()) try { c.close(); } catch {}
+      clientConns.clear();
+      if (peer) try { peer.destroy(); } catch {}
+      peer = null;
+      isHost = false;
+      roomCode = '';
+      draftTarget = null;
+      draftHoles = [];
+      state.phase = 'lobby';
+      setNetBadge('Offline');
+      hideBanner();
+      renderAll();
+    }
+
+    // ================= DOTYK & ZATWIERDZANIE =================
+    function resetLocalDraftForMe() {
+      const me = state.players[myId];
+      draftTarget = me ? { x: me.x, y: me.y } : null;
+      draftHoles = [];
+      touchMode = 'pawn';
+    }
+
+    function handleCellTouch(x, y) {
+      const me = state.players[myId];
+      if (!me || !me.alive || me.ready || state.phase !== 'planning') return;
+      const idx = idxOf(x, y);
+
+      if (touchMode === 'pawn') {
+        draftTarget = { x, y };
+        renderAll();
+      } else {
+        const pos = draftHoles.indexOf(idx);
+        if (pos >= 0) {
+          draftHoles.splice(pos, 1);
+        } else if (draftHoles.length < me.quota) {
+          draftHoles.push(idx);
+        }
+        renderAll();
+      }
+    }
+
+    function confirmTurn() {
+      const me = state.players[myId];
+      if (!me || !me.alive || me.ready || state.phase !== 'planning') return;
+      const target = draftTarget || { x: me.x, y: me.y };
+      const holes = draftHoles.slice(0, me.quota);
+
+      if (isHost) {
+        acceptSubmission(myId, target, holes);
+      } else if (hostConn && hostConn.open) {
+        hostConn.send({ type: 'SUBMIT_TURN', playerId: myId, target, holes });
+        me.ready = true;
+        renderAll();
+      }
+    }
+
+    // ================= RENDER =================
+    function renderAll() {
+      els.roomBadge.textContent = roomCode ? `Pokój: ${roomCode}` : 'Brak pokoju';
+      els.roleBadge.textContent = roomCode ? (isHost ? 'Host' : 'Gracz') : 'Gość';
+
+      const players = Object.values(state.players || {});
+      els.lobbyStatus.classList.toggle('hidden', !roomCode);
+      els.startBtn.classList.toggle('hidden', !isHost);
+      els.restartBtn.classList.toggle('hidden', !isHost);
+      els.gameSection.classList.toggle('hidden', state.phase === 'lobby');
+
+      els.playerCount.textContent = players.length;
+      const chipsHtml = players.map(p => {
+        const status = !p.connected ? ' (offline)' : (p.away ? ' (w tle)' : '');
+        const rdy = state.phase === 'planning' && p.alive ? (p.ready ? ' ✓' : ' …') : '';
+        const dead = state.phase !== 'lobby' && !p.alive ? ' ☠' : '';
+        const qTxt = state.phase !== 'lobby' ? ` 🕳${p.quota}` : '';
+        const crown = state.winnerId === p.id ? ' 👑' : '';
+        return `<span class="chip"><span class="dot" style="background:${p.color}"></span>${escapeHtml(p.nick)}${qTxt}${rdy}${dead}${crown}${status}</span>`;
+      }).join('');
+      els.lobbyPlayers.innerHTML = chipsHtml;
+      els.gamePlayers.innerHTML = chipsHtml;
+
+      if (state.phase === 'lobby') return;
+
+      const n = state.gridSize;
+      const alive = players.filter(p => p.alive);
+      const readyCount = alive.filter(p => p.ready).length;
+      const me = state.players[myId];
+      const leftToPlace = me ? Math.max(0, me.quota - draftHoles.length) : 0;
+
+      els.hudRound.textContent = state.round;
+      els.hudPhase.textContent =
+        state.phase === 'reveal_pawns' ? 'Pionki' :
+        state.phase === 'reveal_holes' ? `${state.revealLeft}s` :
+        state.phase === 'finished' ? 'Koniec' : 'Ruch';
+      els.hudQuota.textContent = me ? me.quota : 0;
+      els.hudLeft.textContent = leftToPlace;
+      els.holesCounter.textContent = leftToPlace;
+      els.hudReady.textContent = `${readyCount}/${alive.length}`;
+
+      const canAct = me && me.alive && !me.ready && state.phase === 'planning';
+      els.modePawnBtn.disabled = !canAct;
+      els.modeHoleBtn.disabled = !canAct;
+      els.clearDraftBtn.disabled = !canAct;
+      els.confirmBtn.disabled = !canAct;
+      els.modePawnBtn.classList.toggle('active', touchMode === 'pawn');
+      els.modeHoleBtn.classList.toggle('active', touchMode === 'holes');
+
+      els.infoLine.classList.toggle('alert', state.phase === 'reveal_holes');
+      if (state.phase === 'finished') {
+        const win = state.players[state.winnerId];
+        els.infoLine.textContent = win ? `Koniec gry! Wygrywa ${win.nick}.` : 'Koniec gry — remis!';
+      } else if (state.phase === 'reveal_pawns') {
+        els.infoLine.textContent = 'Pionki ustawione! Za chwilę odsłonięcie dziur...';
+      } else if (state.phase === 'reveal_holes') {
+        const hits = (state.hitDetails || []).map(h => state.players[h.victimId]?.nick).filter(Boolean);
+        els.infoLine.textContent = hits.length
+          ? `DZIURY (${state.revealLeft}s): wpadli ${hits.join(', ')}! Nowa runda za chwilę.`
+          : `DZIURY (${state.revealLeft}s): nikt nie wpadł! Nowa runda za chwilę.`;
+      } else if (!me || !me.alive) {
+        els.infoLine.textContent = 'Odpadłeś — obserwujesz pozostałych graczy.';
+      } else if (me.ready) {
+        els.infoLine.textContent = `Zatwierdzono! Czekamy na resztę (${readyCount}/${alive.length})...`;
+      } else {
+        els.infoLine.textContent = touchMode === 'pawn'
+          ? 'Tryb PIONEK: dotknij dowolne pole (nowe lub to samo).'
+          : `Tryb DZIURY: dotknij pola (pozostało do postawienia: ${leftToPlace}).`;
+      }
+
+      els.board.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      const posMap = new Map();
+      for (const p of players) {
+        if (p.alive) {
+          const key = `${p.x},${p.y}`;
+          if (!posMap.has(key)) posMap.set(key, []);
+          posMap.get(key).push(p);
+        }
+      }
+      const hitSet = new Set((state.hitDetails || []).map(h => h.victimId));
+      const draftHoleSet = new Set(draftHoles);
+      const revealedHoles = state.revealedHoles || {};
+
+      let html = '';
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const idx = y * n + x;
+          const cellPlayers = posMap.get(`${x},${y}`) || [];
+          const cls = ['cell'];
+          let style = '';
+
+          if (state.phase === 'planning' && draftTarget && draftTarget.x === x && draftTarget.y === y) {
+            cls.push('pawn-target');
+          }
+          if (state.phase === 'planning' && draftHoleSet.has(idx)) {
+            cls.push('my-hole');
+          }
+          if (state.phase === 'reveal_holes' && (idx in revealedHoles)) {
+            const owner = state.players[revealedHoles[idx]];
+            cls.push('revealed-hole');
+            style = `background:${owner ? owner.color : '#ef4444'}33`;
+          }
+
+          const dotsHtml = cellPlayers.map(p => {
+            const dotCls = ['pawn-dot'];
+            if (p.id === myId) dotCls.push('me');
+            if (!p.connected || p.away) dotCls.push('away');
+            if (state.phase === 'reveal_holes' && hitSet.has(p.id)) dotCls.push('hit-player');
+            return `<span class="${dotCls.join(' ')}" style="background:${p.color}" title="${escapeHtml(p.nick)}"></span>`;
+          }).join('');
+
+          const inner = dotsHtml ? `<div class="dots-grid">${dotsHtml}</div>` : '';
+          html += `<div class="${cls.join(' ')}" data-x="${x}" data-y="${y}" style="${style}">${inner}</div>`;
+        }
+      }
+      els.board.innerHTML = html;
+      renderLog();
+    }
+
+    // ================= ZDARZENIA =================
+    els.board.addEventListener('click', (e) => {
+      const cell = e.target.closest('.cell');
+      if (!cell) return;
+      handleCellTouch(parseInt(cell.dataset.x, 10), parseInt(cell.dataset.y, 10));
+    });
+
+    els.modePawnBtn.addEventListener('click', () => { touchMode = 'pawn'; renderAll(); });
+    els.modeHoleBtn.addEventListener('click', () => { touchMode = 'holes'; renderAll(); });
+    els.clearDraftBtn.addEventListener('click', () => {
+      if (touchMode === 'pawn') {
+        const me = state.players[myId];
+        if (me) draftTarget = { x: me.x, y: me.y };
+      } else {
+        draftHoles = [];
+      }
+      renderAll();
+    });
+    els.confirmBtn.addEventListener('click', confirmTurn);
+
+    els.createBtn.addEventListener('click', () => {
+      const nick = (els.nickInput.value.trim() || 'Host').slice(0, 14);
+      localStorage.setItem('ok_nick', nick);
+      const code = normalizeCode(els.codeInput.value) || Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      els.codeInput.value = code;
+      hostRoom(code, parseInt(els.gridSelect.value, 10) || 10, nick);
+    });
+    els.joinBtn.addEventListener('click', () => {
+      const nick = (els.nickInput.value.trim() || 'Gracz').slice(0, 14);
+      localStorage.setItem('ok_nick', nick);
+      const code = normalizeCode(els.codeInput.value);
+      if (!code) { showBanner('Wpisz kod pokoju.'); return; }
+      joinRoom(code, nick, false);
+    });
+    els.copyCodeBtn.addEventListener('click', async () => {
+      if (!roomCode) return;
+      try { await navigator.clipboard.writeText(roomCode); } catch {}
+      els.copyCodeBtn.textContent = 'Skopiowano!';
+      setTimeout(() => (els.copyCodeBtn.textContent = 'Kopiuj kod'), 1200);
+    });
+    els.startBtn.addEventListener('click', startGame);
+    els.restartBtn.addEventListener('click', startGame);
+    els.leaveBtn.addEventListener('click', leaveRoom);
+
+    document.addEventListener('visibilitychange', () => {
+      if (!roomCode || intentionalLeave) return;
+      const hidden = document.hidden;
+      if (isHost) {
+        if (state.players[myId]) state.players[myId].away = hidden;
+        broadcastState();
+      } else if (hostConn && hostConn.open) {
+        try { hostConn.send({ type: 'AWAY', playerId: myId, away: hidden }); } catch {}
+      }
+      if (!hidden && !isHost && (!hostConn || !hostConn.open)) {
+        joinRoom(roomCode, els.nickInput.value.trim() || 'Gracz', true);
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const saved = loadSession();
+      if (saved && saved.roomCode) {
+        els.codeInput.value = saved.roomCode;
+        if (saved.nick) els.nickInput.value = saved.nick;
+        showBanner(`Wznawiam sesję w pokoju ${saved.roomCode}...`);
+        if (saved.isHost) {
+          hostRoom(saved.roomCode, parseInt(els.gridSelect.value, 10) || 10, saved.nick || 'Host');
+        } else {
+          joinRoom(saved.roomCode, saved.nick || 'Gracz', true);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
